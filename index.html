@@ -855,7 +855,7 @@
     lg_free:"{room} → Free", lg_night:"{room}: short time changed to night",
     lg_bk_add:"{room}: new booking {dates}{guest}", lg_bk_del:"{room}: DELETED booking {dates}{guest}", lg_bk_res:"{room}: restored booking {dates}{guest}",
     lg_bf:"{room}: breakfast {date} → {sets}", lg_xb:"{room}: extra beds → {n}", lg_id:"{room}: ID card photo saved",
-    lg_id_del:"{room}: DELETED ID card photo", lg_clear:"CLEAR ALL rooms", lg_price:"price {what} → {v}",
+    lg_id_del:"{room}: DELETED ID card photo", lg_clear:"CLEAR ALL rooms", lg_autoclear:"set to Free: room {n}{k}", autoKept:" · still staying: room {k}", lg_price:"price {what} → {v}",
     lg_exp_add:"expense {cat} {amt}", lg_exp_del:"DELETED expense {cat} {amt}", lg_inc_del:"DELETED income {room} {amt}",
     lg_bf_del:"DELETED breakfast {room} {date}", lg_xb_del:"DELETED extra bed {room}",
     lg_user_add:"added login {who} ({role})", lg_user_pin:"new PIN for {who}", lg_user_off:"turned off login {who}",
@@ -892,7 +892,7 @@
     lg_free:"{room} → ว่าง", lg_night:"{room}: เปลี่ยนจากชั่วคราวเป็นค้างคืน",
     lg_bk_add:"{room}: จองใหม่ {dates}{guest}", lg_bk_del:"{room}: ลบการจอง {dates}{guest}", lg_bk_res:"{room}: กู้คืนการจอง {dates}{guest}",
     lg_bf:"{room}: อาหารเช้า {date} → {sets}", lg_xb:"{room}: เตียงเสริม → {n}", lg_id:"{room}: บันทึกรูปบัตรประชาชน",
-    lg_id_del:"{room}: ลบรูปบัตรประชาชน", lg_clear:"ล้างห้องทั้งหมด", lg_price:"ราคา {what} → {v}",
+    lg_id_del:"{room}: ลบรูปบัตรประชาชน", lg_clear:"ล้างห้องทั้งหมด", lg_autoclear:"ตั้งเป็นว่าง: ห้อง {n}{k}", autoKept:" · ยังพักอยู่: ห้อง {k}", lg_price:"ราคา {what} → {v}",
     lg_exp_add:"รายจ่าย {cat} {amt}", lg_exp_del:"ลบรายจ่าย {cat} {amt}", lg_inc_del:"ลบรายรับ {room} {amt}",
     lg_bf_del:"ลบอาหารเช้า {room} {date}", lg_xb_del:"ลบเตียงเสริม {room}",
     lg_user_add:"เพิ่มผู้ใช้ {who} ({role})", lg_user_pin:"ตั้ง PIN ใหม่ให้ {who}", lg_user_off:"ปิดการเข้าสู่ระบบ {who}",
@@ -934,6 +934,7 @@
     const r={id, status: d.status==="occupied" ? "occupied" : "free"};
     if(d.occSince) r.occSince=d.occSince; if(d.stayId) r.stayId=d.stayId; if(d.short===true) r.short=true;
     if(d.xbed && d.xbed.n>0) r.xbed=d.xbed; if(d.ids>0) r.ids=d.ids;
+    if(d.clearedAt>0) r.clearedAt=d.clearedAt;
     const bf = (d.bf && typeof d.bf==="object") ? d.bf : {};
     const list = Object.entries(bf).filter(([k,b])=>b && +b.qty>0 && typeof b.date==="string")
       .map(([k,b])=>({id:k, date:b.date, set:+b.set, qty:+b.qty})).sort((a,b)=>a.date.localeCompare(b.date)||a.set-b.set);
@@ -1067,6 +1068,8 @@
   /* keep room timers and statistics consistent. Saves only the fields of a room that it fixes. */
   function reconcile(){
     if(!ready||!statsReady) return false; const now=Date.now();
+    // a stay / bed that the automatic clear ended stops at 2 pm, not at the moment this phone sees it
+    const endOf=(roomId,start)=>{ const r=state.rooms.find(x=>x.id===roomId); return r && r.clearedAt>start ? r.clearedAt : now; };
     state.rooms.forEach(r=>{
       const open = Object.entries(stays).filter(([id,s])=>s.room===r.id && !s.end);
       if(r.status==="occupied"){
@@ -1079,14 +1082,14 @@
         if(r.short && (r.xbed || r.breakfast)){ closeXbed(r); saveRoom(r,["xbed"], clearRoomBf(r)); }
       } else {
         if(r.occSince||r.stayId||r.short){ delete r.occSince; delete r.stayId; delete r.short; saveRoom(r,["occSince","stayId","short"]); }
-        open.forEach(([id])=>writeStay(id,{end:now}));
+        open.forEach(([id,s])=>writeStay(id,{end:endOf(r.id,s.start)}));
       }
     });
     // extra beds: a Free room has none; an occupied room's bed has an accounts copy; no copy stays open without its room
     state.rooms.forEach(r=>{ if(!r.xbed) return;
       if(r.status!=="occupied"){ closeXbed(r); saveRoom(r,["xbed"]); }
       else if(r.xbed.id && !xbRecs[r.xbed.id]) writeXb(r.xbed.id,{room:r.id, start:r.xbed.since||now, month:monthKey(r.xbed.since||now), beds:r.xbed.n, price:xbPrice(), deleted:false}); });
-    Object.entries(xbRecs).forEach(([id,x])=>{ if(x && !x.end && !x.deleted && !state.rooms.some(r=>r.xbed && r.xbed.id===id)) writeXb(id,{end:now}); });
+    Object.entries(xbRecs).forEach(([id,x])=>{ if(x && !x.end && !x.deleted && !state.rooms.some(r=>r.xbed && r.xbed.id===id)) writeXb(id,{end:endOf(x.room,x.start)}); });
     // breakfast orders on the board that have no accounts copy yet (e.g. a failed save) get one
     state.rooms.forEach(r=>roomBf(r).forEach(b=>{ const id=bfId(r.id,b.date,b.set);
       if(!bfRecs[id]) writeBf(id,{room:r.id, date:b.date, month:b.date.slice(0,7), set:b.set, qty:b.qty, deleted:false, price:bfPrice(b.set)}); }));
@@ -1409,6 +1412,68 @@
       updateDoc(liveRef,u).catch(e=>{ console.error(e); showToast(T("saveFail")); }); }
     logAct("clear"); render();
   });
+
+  /* ---------------- automatic clear, every day at 2 pm Thailand time ----------------
+     Any phone that is signed in and has the board open does it; board/live.autoClear = the day it was done, so it
+     happens once a day even with several phones open. If no phone is open at 2 pm, the first one opened later does it,
+     and the stays still end at 2 pm in the accounts.
+     Set to Free: occupied rooms. NOT touched:
+       - rooms set Occupied at 12:00 or later that day (a new guest)
+       - guests staying on: their booking runs past that day, or they have breakfast ordered for a later day
+     Free rooms and bookings are never changed. */
+  const AUTO_HOUR=14, AUTO_NEW_GUEST_HOUR=12, TH_MS=7*3600000;
+  const AUTO_FROM="2026-12-31";                       // first day it runs
+  const thDay = ts => new Date(ts+TH_MS).toISOString().slice(0,10);
+  const thTime = (day,h) => Date.parse(day+"T00:00:00Z")-TH_MS+h*3600000;
+  const autoDueDay = now => thDay(now-AUTO_HOUR*3600000);   // the latest day whose 2 pm has passed
+  function autoStays(id, d, day, books){
+    if(!d.occSince || d.occSince>=thTime(day,AUTO_NEW_GUEST_HOUR)) return true;
+    if(Object.values(d.bf||{}).some(b=>b && +b.qty>0 && b.date>day)) return true;
+    // a booking that starts today belongs to the next guest, unless this guest arrived on it
+    return books.some(b=>!b.deleted && +b.room===id && typeof b.date==="string" && bkUntil(b)>day
+      && (b.date<day || b.date<=thDay(d.occSince)));
+  }
+  let autoBusy=false;
+  async function autoClear(){
+    if(autoBusy || !me || !liveRef || !statsRef || !liveLoaded || !statsReady || !navigator.onLine) return;
+    const day=autoDueDay(Date.now());
+    if(day<AUTO_FROM || (liveData && liveData.autoClear>=day)) return;
+    autoBusy=true;
+    try{
+      const q=await getDocs(query(collection(db,"bookings"), where("until",">",day)));
+      if(q.metadata.fromCache) return;                // no connection: try again later
+      const books=[]; q.forEach(x=>books.push(x.data()));
+      const end=thTime(day,AUTO_HOUR), logRef=doc(collection(db,"log")), who=me.uid;
+      await runTransaction(db, async tx=>{
+        const ls1=await tx.get(liveRef), ss=await tx.get(statsRef);
+        if(!ls1.exists()) return;
+        const live=ls1.data(); if(live.autoClear>=day) return;   // another phone was first
+        const st=ss.exists()?ss.data():{}, stS=st.stays||{}, stX=st.xbeds||{};
+        const u={autoClear:day}, outS={}, outX={}, done=[], kept=[];
+        for(let id=1;id<=ROOM_COUNT;id++){
+          const d=(live.rooms||{})[RK(id)]; if(!d || d.status!=="occupied") continue;
+          if(autoStays(id,d,day,books)){ kept.push(id); continue; }
+          done.push(id);
+          if(d.stayId){
+            const old=stS[d.stayId]||{}, short=d.short===true;
+            outS[d.stayId]={room:id, start:d.occSince, month:monthKey(d.occSince), short, end,
+              price:(isShort(old)===short && +old.price>0) ? +old.price : short ? shortPrice() : nightPrice()};
+          }
+          const x=d.xbed;
+          if(x && x.id && stX[x.id]) outX[x.id]= end-(x.since||end)<GRACE_MS ? {end, deleted:true, deletedAt:Date.now()} : {end};
+          const p="rooms."+RK(id)+".";
+          u[p+"status"]="free"; u[p+"clearedAt"]=end;
+          ["occSince","stayId","short","xbed","ids","bf"].forEach(f=>u[p+f]=deleteField());
+        }
+        if(done.length){ u.updatedAt=Date.now(); u.updatedBy="Auto 2pm"; }
+        tx.update(liveRef,u);
+        const o={}; if(Object.keys(outS).length) o.stays=outS; if(Object.keys(outX).length) o.xbeds=outX;
+        if(Object.keys(o).length) tx.set(statsRef,o,{merge:true});
+        if(done.length) tx.set(logRef,{at:Date.now(), uid:who, name:"Auto 2pm", act:"autoclear", room:0, d:{n:done.join(", "), k:kept.join(", ")}});
+      });
+    }catch(e){ console.error("auto clear:",e); }
+    finally{ autoBusy=false; }
+  }
 
   /* ---------------- extra bed sheet ---------------- */
   let xbRoom=null, xbN=0; const xbScrim=document.getElementById("xbScrim");
@@ -2843,7 +2908,7 @@
     const dates = d.date ? (d.until ? bkRange({date:d.date, until:d.until}) : fmt(d.date)) : "";
     const sets = d.sets ? (Object.keys(d.sets).length ? Object.keys(d.sets).map(n=>d.sets[n]+" × "+T("bfSetShort").replace("{n}",n)).join(", ") : T("lgNone")) : "";
     return T(k).replace("{room}",room).replace("{dates}",dates).replace("{date}",d.date?fmt(d.date):"")
-      .replace("{guest}",d.guest?" · "+d.guest:"").replace("{sets}",sets).replace("{n}",d.n!=null?d.n:"")
+      .replace("{guest}",d.guest?" · "+d.guest:"").replace("{sets}",sets).replace("{n}",d.n!=null?d.n:"").replace("{k}",d.k?T("autoKept").replace("{k}",d.k):"")
       .replace("{what}",d.what||"").replace("{v}",d.v!=null?d.v:"").replace("{cat}",d.cat?T("cat_"+d.cat):"")
       .replace("{amt}",d.amt!=null?baht(+d.amt):"").replace("{who}",d.who||"").replace("{role}",d.role?roleTxt(d.role):"");
   }
@@ -2895,7 +2960,9 @@
     const counted = confirmStays();
     if(!holdFace && (counted || state.rooms.some(inGrace) || document.getElementById("pending").hidden===false)) render();
     reminderCheck();
+    autoClear();
   },30000);
+  document.addEventListener("visibilitychange",()=>{ if(!document.hidden) setTimeout(autoClear,3000); });
   setTimeout(reminderCheck,5000);
 
   /* ---------------- start ---------------- */
@@ -2955,7 +3022,7 @@
       bfRecs = (data && data.breakfasts && typeof data.breakfasts==="object") ? data.breakfasts : {};
       xbRecs = (data && data.xbeds && typeof data.xbeds==="object") ? data.xbeds : {};
       statsReady=true;
-      reconcile(); renderStats();
+      reconcile(); renderStats(); autoClear();
     }, err=>{ console.error("stats:",err); }));
   }
   function stopData(){
