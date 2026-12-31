@@ -416,6 +416,13 @@
     </section>
 
     <section class="card">
+      <h2 id="fixHeading">Check nights</h2>
+      <p class="snote" id="fixNote" style="margin:0 0 12px"></p>
+      <button class="btn" id="fixCheck" style="width:100%">Check nights</button>
+      <div id="fixBox"></div>
+    </section>
+
+    <section class="card">
       <h2 id="addExpHeading">Add expense</h2>
       <div class="formgrid">
         <div><label for="exDate" id="lblExDate">Date</label><input type="date" id="exDate"></div>
@@ -855,7 +862,11 @@
     lg_free:"{room} → Free", lg_night:"{room}: short time changed to night",
     lg_bk_add:"{room}: new booking {dates}{guest}", lg_bk_del:"{room}: DELETED booking {dates}{guest}", lg_bk_res:"{room}: restored booking {dates}{guest}",
     lg_bf:"{room}: breakfast {date} → {sets}", lg_xb:"{room}: extra beds → {n}", lg_id:"{room}: ID card photo saved",
-    lg_id_del:"{room}: DELETED ID card photo", lg_clear:"CLEAR ALL rooms", lg_autoclear:"set to Free: room {n}{k}", autoKept:" · still staying: room {k}", lg_price:"price {what} → {v}",
+    lg_id_del:"{room}: DELETED ID card photo", lg_clear:"CLEAR ALL rooms", fixHeading:"Check nights", fixBtn:"Check nights",
+    fixNote:"Finds stays with too many nights and compares them with the activity log. Nothing is changed before you press Correct.",
+    fixBusy:"Checking…", fixOk:"No wrong stays found.", fixFail:"Could not check — look at the connection and try again.",
+    fixFound:"{n} stays are wrong", fixList:"Show the list", fixApply:"Correct them", fixCancel:"Cancel", fixDone:"{n} stays corrected", fixUndone:"not a stay (undone)",
+    lg_fix:"corrected nights on {n} stays", lg_autoclear:"set to Free: room {n}{k}", autoKept:" · still staying: room {k}", lg_price:"price {what} → {v}",
     lg_exp_add:"expense {cat} {amt}", lg_exp_del:"DELETED expense {cat} {amt}", lg_inc_del:"DELETED income {room} {amt}",
     lg_bf_del:"DELETED breakfast {room} {date}", lg_xb_del:"DELETED extra bed {room}",
     lg_user_add:"added login {who} ({role})", lg_user_pin:"new PIN for {who}", lg_user_off:"turned off login {who}",
@@ -892,7 +903,11 @@
     lg_free:"{room} → ว่าง", lg_night:"{room}: เปลี่ยนจากชั่วคราวเป็นค้างคืน",
     lg_bk_add:"{room}: จองใหม่ {dates}{guest}", lg_bk_del:"{room}: ลบการจอง {dates}{guest}", lg_bk_res:"{room}: กู้คืนการจอง {dates}{guest}",
     lg_bf:"{room}: อาหารเช้า {date} → {sets}", lg_xb:"{room}: เตียงเสริม → {n}", lg_id:"{room}: บันทึกรูปบัตรประชาชน",
-    lg_id_del:"{room}: ลบรูปบัตรประชาชน", lg_clear:"ล้างห้องทั้งหมด", lg_autoclear:"ตั้งเป็นว่าง: ห้อง {n}{k}", autoKept:" · ยังพักอยู่: ห้อง {k}", lg_price:"ราคา {what} → {v}",
+    lg_id_del:"{room}: ลบรูปบัตรประชาชน", lg_clear:"ล้างห้องทั้งหมด", fixHeading:"ตรวจสอบจำนวนคืน", fixBtn:"ตรวจสอบจำนวนคืน",
+    fixNote:"ค้นหาการเข้าพักที่นับคืนเกิน โดยเทียบกับบันทึกการใช้งาน จะไม่มีการเปลี่ยนแปลงจนกว่าจะกดแก้ไข",
+    fixBusy:"กำลังตรวจสอบ…", fixOk:"ไม่พบรายการที่ผิด", fixFail:"ตรวจสอบไม่สำเร็จ — ตรวจสอบการเชื่อมต่อแล้วลองใหม่",
+    fixFound:"พบรายการผิด {n} รายการ", fixList:"แสดงรายการ", fixApply:"แก้ไข", fixCancel:"ยกเลิก", fixDone:"แก้ไขแล้ว {n} รายการ", fixUndone:"ไม่ใช่การเข้าพัก (ยกเลิกแล้ว)",
+    lg_fix:"แก้ไขจำนวนคืน {n} รายการ", lg_autoclear:"ตั้งเป็นว่าง: ห้อง {n}{k}", autoKept:" · ยังพักอยู่: ห้อง {k}", lg_price:"ราคา {what} → {v}",
     lg_exp_add:"รายจ่าย {cat} {amt}", lg_exp_del:"ลบรายจ่าย {cat} {amt}", lg_inc_del:"ลบรายรับ {room} {amt}",
     lg_bf_del:"ลบอาหารเช้า {room} {date}", lg_xb_del:"ลบเตียงเสริม {room}",
     lg_user_add:"เพิ่มผู้ใช้ {who} ({role})", lg_user_pin:"ตั้ง PIN ใหม่ให้ {who}", lg_user_off:"ปิดการเข้าสู่ระบบ {who}",
@@ -1056,20 +1071,47 @@
       writeStay(r.stayId, Object.assign(stayRecord(r), {end:now}));
     delete r.occSince; delete r.stayId; delete r.short;
   }
-  /* any occupied room past its check window that is not yet in the statistics gets added */
-  function confirmStays(){
-    if(!ready||!statsReady) return false; const now=Date.now(); let any=false;
-    state.rooms.forEach(r=>{
-      if(r.status==="occupied" && r.occSince && r.stayId && now-r.occSince>=graceOf(r) && !stays[r.stayId]){
-        writeStay(r.stayId, stayRecord(r)); any=true; }
-    });
-    return any;
+  /* Stays that look unfinished on this phone: an occupied room past its check window with no record yet, or an open
+     stay / extra bed whose room has moved on. A phone that was asleep shows OLD data for a moment, so nothing is saved
+     from what the phone remembers: syncStays() reads the server first and never changes a stay that already has an end.
+     (Before 31 Dec 2026 a waking phone wrote "ended now" over stays that had ended days ago -> too many nights.) */
+  const stayPending = r => r.status==="occupied" && r.occSince && r.stayId && Date.now()-r.occSince>=graceOf(r);
+  function staysNeedSync(){
+    if(!ready||!statsReady) return false;
+    const cur=(id,room)=>state.rooms.some(r=>r.id===room && r.status==="occupied" && r.stayId===id);
+    return state.rooms.some(r=>stayPending(r) && !stays[r.stayId])
+      || Object.entries(stays).some(([id,s])=>s && s.start && !s.end && !s.deleted && !cur(id,s.room))
+      || Object.entries(xbRecs).some(([id,x])=>x && x.start && !x.end && !x.deleted && !state.rooms.some(r=>r.xbed && r.xbed.id===id));
+  }
+  let staySyncBusy=false, staySyncTimer=null;
+  function queueStaySync(){ if(!staySyncTimer && staysNeedSync()) staySyncTimer=setTimeout(()=>{ staySyncTimer=null; syncStays(); },8000); }
+  async function syncStays(){
+    if(staySyncBusy || !me || !liveRef || !statsRef || !navigator.onLine || !staysNeedSync()) return;
+    staySyncBusy=true;
+    try{
+      await runTransaction(db, async tx=>{
+        const a=await tx.get(liveRef), b=await tx.get(statsRef); if(!a.exists()) return;
+        const rooms=a.data().rooms||{}, st=b.exists()?b.data():{}, now=Date.now(), outS={}, outX={};
+        const endOf=(room,start)=>{ const d=rooms[RK(room)]; return d && d.clearedAt>start ? d.clearedAt : now; };
+        for(let id=1;id<=ROOM_COUNT;id++){ const d=rooms[RK(id)];
+          if(!d || d.status!=="occupied" || !d.occSince || !d.stayId || (st.stays||{})[d.stayId]) continue;
+          const short=d.short===true; if(now-d.occSince < (short?SHORT_GRACE_MS:GRACE_MS)) continue;
+          outS[d.stayId]={room:id, start:d.occSince, month:monthKey(d.occSince), short, price: short?shortPrice():nightPrice()}; }
+        Object.entries(st.stays||{}).forEach(([id,x])=>{ if(!x || !x.start || x.end || x.deleted) return;
+          const d=rooms[RK(x.room)]; if(d && d.status==="occupied" && (d.stayId===id || !d.stayId)) return;
+          outS[id]={end:endOf(x.room,x.start)}; });
+        Object.entries(st.xbeds||{}).forEach(([id,x])=>{ if(!x || !x.start || x.end || x.deleted) return;
+          const d=rooms[RK(x.room)]; if(d && d.xbed && d.xbed.id===id) return;
+          outX[id]={end:endOf(x.room,x.start)}; });
+        const o={}; if(Object.keys(outS).length) o.stays=outS; if(Object.keys(outX).length) o.xbeds=outX;
+        if(Object.keys(o).length) tx.set(statsRef,o,{merge:true});
+      });
+    }catch(e){ console.error("stays:",e); }
+    finally{ staySyncBusy=false; }
   }
   /* keep room timers and statistics consistent. Saves only the fields of a room that it fixes. */
   function reconcile(){
     if(!ready||!statsReady) return false; const now=Date.now();
-    // a stay / bed that the automatic clear ended stops at 2 pm, not at the moment this phone sees it
-    const endOf=(roomId,start)=>{ const r=state.rooms.find(x=>x.id===roomId); return r && r.clearedAt>start ? r.clearedAt : now; };
     state.rooms.forEach(r=>{
       const open = Object.entries(stays).filter(([id,s])=>s.room===r.id && !s.end);
       if(r.status==="occupied"){
@@ -1078,22 +1120,19 @@
           else { r.occSince=now; r.stayId=newStayId(); }
           saveRoom(r,["occSince","stayId","short"]);
         }
-        open.forEach(([id])=>{ if(id!==r.stayId) writeStay(id,{end:now}); });
         if(r.short && (r.xbed || r.breakfast)){ closeXbed(r); saveRoom(r,["xbed"], clearRoomBf(r)); }
       } else {
         if(r.occSince||r.stayId||r.short){ delete r.occSince; delete r.stayId; delete r.short; saveRoom(r,["occSince","stayId","short"]); }
-        open.forEach(([id,s])=>writeStay(id,{end:endOf(r.id,s.start)}));
       }
     });
     // extra beds: a Free room has none; an occupied room's bed has an accounts copy; no copy stays open without its room
     state.rooms.forEach(r=>{ if(!r.xbed) return;
       if(r.status!=="occupied"){ closeXbed(r); saveRoom(r,["xbed"]); }
       else if(r.xbed.id && !xbRecs[r.xbed.id]) writeXb(r.xbed.id,{room:r.id, start:r.xbed.since||now, month:monthKey(r.xbed.since||now), beds:r.xbed.n, price:xbPrice(), deleted:false}); });
-    Object.entries(xbRecs).forEach(([id,x])=>{ if(x && !x.end && !x.deleted && !state.rooms.some(r=>r.xbed && r.xbed.id===id)) writeXb(id,{end:endOf(x.room,x.start)}); });
     // breakfast orders on the board that have no accounts copy yet (e.g. a failed save) get one
     state.rooms.forEach(r=>roomBf(r).forEach(b=>{ const id=bfId(r.id,b.date,b.set);
       if(!bfRecs[id]) writeBf(id,{room:r.id, date:b.date, month:b.date.slice(0,7), set:b.set, qty:b.qty, deleted:false, price:bfPrice(b.set)}); }));
-    if(confirmStays()) renderStats();
+    queueStaySync();
     return false;
   }
 
@@ -1413,21 +1452,23 @@
     logAct("clear"); render();
   });
 
-  /* ---------------- automatic clear, every day at 2 pm Thailand time ----------------
+  /* ---------------- automatic clear, every day at 11 am Thailand time ----------------
      Any phone that is signed in and has the board open does it; board/live.autoClear = the day it was done, so it
-     happens once a day even with several phones open. If no phone is open at 2 pm, the first one opened later does it,
-     and the stays still end at 2 pm in the accounts.
+     happens once a day even with several phones open. If no phone is open at 11 am, the first one opened later does it,
+     and the stays still end at 11 am in the accounts.
      Set to Free: occupied rooms. NOT touched:
-       - rooms set Occupied at 12:00 or later that day (a new guest)
+       - rooms set Occupied at 08:00 or later that day (a new guest)
        - guests staying on: their booking runs past that day, or they have breakfast ordered for a later day
      Free rooms and bookings are never changed. */
-  const AUTO_HOUR=14, AUTO_NEW_GUEST_HOUR=12, TH_MS=7*3600000;
+  // 31 Dec 2026, the first day, ran at 2 pm (new guests from 12:00)
+  const autoHour = day => day<"2027-01-01" ? 14 : 11, autoNewGuestHour = day => day<"2027-01-01" ? 12 : 8;
+  const TH_MS=7*3600000;
   const AUTO_FROM="2026-12-31";                       // first day it runs
   const thDay = ts => new Date(ts+TH_MS).toISOString().slice(0,10);
   const thTime = (day,h) => Date.parse(day+"T00:00:00Z")-TH_MS+h*3600000;
-  const autoDueDay = now => thDay(now-AUTO_HOUR*3600000);   // the latest day whose 2 pm has passed
+  const autoDueDay = now => { const d=thDay(now); return now>=thTime(d,autoHour(d)) ? d : thDay(now-86400000); };   // the latest day whose clear time has passed
   function autoStays(id, d, day, books){
-    if(!d.occSince || d.occSince>=thTime(day,AUTO_NEW_GUEST_HOUR)) return true;
+    if(!d.occSince || d.occSince>=thTime(day,autoNewGuestHour(day))) return true;
     if(Object.values(d.bf||{}).some(b=>b && +b.qty>0 && b.date>day)) return true;
     // a booking that starts today belongs to the next guest, unless this guest arrived on it
     return books.some(b=>!b.deleted && +b.room===id && typeof b.date==="string" && bkUntil(b)>day
@@ -1443,7 +1484,7 @@
       const q=await getDocs(query(collection(db,"bookings"), where("until",">",day)));
       if(q.metadata.fromCache) return;                // no connection: try again later
       const books=[]; q.forEach(x=>books.push(x.data()));
-      const end=thTime(day,AUTO_HOUR), logRef=doc(collection(db,"log")), who=me.uid;
+      const end=thTime(day,autoHour(day)), logRef=doc(collection(db,"log")), who=me.uid;
       await runTransaction(db, async tx=>{
         const ls1=await tx.get(liveRef), ss=await tx.get(statsRef);
         if(!ls1.exists()) return;
@@ -1465,15 +1506,80 @@
           u[p+"status"]="free"; u[p+"clearedAt"]=end;
           ["occSince","stayId","short","xbed","ids","bf"].forEach(f=>u[p+f]=deleteField());
         }
-        if(done.length){ u.updatedAt=Date.now(); u.updatedBy="Auto 2pm"; }
+        if(done.length){ u.updatedAt=Date.now(); u.updatedBy="Auto clear"; }
         tx.update(liveRef,u);
         const o={}; if(Object.keys(outS).length) o.stays=outS; if(Object.keys(outX).length) o.xbeds=outX;
         if(Object.keys(o).length) tx.set(statsRef,o,{merge:true});
-        if(done.length) tx.set(logRef,{at:Date.now(), uid:who, name:"Auto 2pm", act:"autoclear", room:0, d:{n:done.join(", "), k:kept.join(", ")}});
+        if(done.length) tx.set(logRef,{at:Date.now(), uid:who, name:"Auto clear", act:"autoclear", room:0, d:{n:done.join(", "), k:kept.join(", ")}});
       });
     }catch(e){ console.error("auto clear:",e); }
     finally{ autoBusy=false; }
   }
+
+  /* ---------------- Check nights (owner) ----------------
+     A stay ends when its room was set Free or cleared (activity log), and at the latest when the next guest's stay in
+     that room starts. Ends are only ever moved EARLIER. The old end is kept in endBefore. */
+  let fixPlan=null;
+  function planFix(st, live, logs){
+    const TOL=5*60000, now=Date.now(), S=Object.entries(st.stays||{}).filter(([id,s])=>s && s.start && !s.deleted);
+    const frees={}, occs={}, add=(o,r,t)=>{ (o[r]=o[r]||[]).push(t); };
+    logs.forEach(x=>{ if(x.act==="free") add(frees,x.room,x.at);
+      else if(x.act==="occ"||x.act==="occS") add(occs,x.room,x.at);
+      else if(x.act==="clear"){ for(let i=1;i<=ROOM_COUNT;i++) add(frees,i,x.at); }
+      else if(x.act==="autoclear") String((x.d||{}).n||"").split(",").forEach(n=>{ if(+n) add(frees,+n,x.at); }); });
+    S.forEach(([id,s])=>add(occs,s.room,s.start));
+    const after=(o,room,t)=>Math.min(Infinity,...(o[room]||[]).filter(v=>v>t));
+    const out=[];
+    const look=(kind,id,s,isCur,grace)=>{
+      if(isCur) return;
+      const f=after(frees,s.room,s.start), o=after(occs,s.room,s.start+60000), was=s.end||now;
+      const end=Math.min(f,o); if(end>=was-TOL) return;
+      if(kind==="stays" && f<=o && f-s.start<grace-60000) out.push({kind,id,s,was,del:true});
+      else out.push({kind,id,s,was,end});
+    };
+    S.forEach(([id,s])=>{ const d=(live.rooms||{})[RK(s.room)]||{};
+      look("stays",id,s, d.status==="occupied" && d.stayId===id, isShort(s)?SHORT_GRACE_MS:GRACE_MS); });
+    Object.entries(st.xbeds||{}).forEach(([id,x])=>{ if(!x || !x.start || x.deleted) return;
+      const d=(live.rooms||{})[RK(x.room)]||{}; look("xbeds",id,x, !!(d.xbed && d.xbed.id===id), 0); });
+    // room income per month, before and after
+    const fix={}; out.forEach(c=>{ if(c.kind==="stays") fix[c.id]=c; });
+    const sum=corr=>{ const m={}; S.forEach(([id,s])=>{ const c=corr && fix[id]; if(c && c.del) return;
+      const p=stayPrice(s); if(isShort(s)){ const k=monthKey(s.start); m[k]=(m[k]||0)+p; return; }
+      stayNightMonths(c?Object.assign({},s,{end:c.end}):s,now).forEach(k=>{ m[k]=(m[k]||0)+p; }); }); return m; };
+    const nn=(s,e)=>isShort(s)?0:stayNightMonths(Object.assign({},s,{end:e}),now).length;
+    out.forEach(c=>{ c.n0=nn(c.s,c.was); c.n1=c.del?0:nn(c.s,c.end); });
+    return {list:out, shown:out.filter(c=>c.del||c.n0!==c.n1), before:sum(false), after:sum(true)};
+  }
+  async function readFix(){
+    const [a,b,l]=await Promise.all([getDoc(liveRef), getDoc(statsRef), getDocs(query(collection(db,"log"), orderBy("at","asc")))]);
+    if(a.metadata.fromCache || b.metadata.fromCache || l.metadata.fromCache) throw new Error("offline");
+    const logs=[]; l.forEach(x=>logs.push(x.data()));
+    return planFix(b.data()||{}, a.data()||{}, logs);
+  }
+  document.getElementById("fixCheck").addEventListener("click", async()=>{
+    if(!isOwner || !statsRef) return; const box=document.getElementById("fixBox"); fixPlan=null;
+    box.innerHTML='<div class="empty">'+esc(T("fixBusy"))+'</div>';
+    try{ fixPlan=await readFix(); }catch(e){ console.error("check nights:",e); box.innerHTML='<div class="empty">'+esc(T("fixFail"))+'</div>'; return; }
+    const P=fixPlan; if(!P.shown.length){ box.innerHTML='<div class="empty">'+esc(T("fixOk"))+'</div>'; return; }
+    let h='<div class="irow total"><span>'+esc(T("fixFound").replace("{n}",P.shown.length))+'</span></div>';
+    Object.keys(Object.assign({},P.before,P.after)).sort().forEach(k=>{ const x=P.before[k]||0, y=P.after[k]||0; if(x===y) return;
+      h+='<div class="irow total"><span>'+esc(monthLabel(k))+'</span><span class="v">'+baht(x)+' → '+baht(y)+'</span></div>'; });
+    h+='<details class="staylist"><summary>'+esc(T("fixList"))+'</summary>'
+      +P.shown.sort((a,b)=>b.s.start-a.s.start).map(c=>'<div class="irow"><span>'+(c.kind==="xbeds"?'🛏 ':'')+esc(T("roomWord"))+' '+(+c.s.room)+' · '+esc(whenTxt(c.s.start))+'</span><span class="v">'
+        +(c.del?esc(T("fixUndone")):c.n0+' → '+esc(nightsTxt(c.n1)))+'</span></div>').join("")+'</details>'
+      +'<div class="exbtns" style="margin-top:12px"><button class="btn" id="fixNo">'+esc(T("fixCancel"))+'</button><button class="btn primary" id="fixYes">'+esc(T("fixApply"))+'</button></div>';
+    box.innerHTML=h;
+  });
+  document.getElementById("fixBox").addEventListener("click", async e=>{
+    const box=document.getElementById("fixBox");
+    if(e.target.id==="fixNo"){ fixPlan=null; box.innerHTML=""; return; }
+    if(e.target.id!=="fixYes" || !fixPlan || !isOwner) return;
+    const P=fixPlan, o={}, now=Date.now(); fixPlan=null; e.target.disabled=true;
+    P.list.forEach(c=>{ (o[c.kind]=o[c.kind]||{})[c.id] = c.del ? {deleted:true, deletedAt:now, fixedAt:now} : {end:c.end, endBefore:c.was, fixedAt:now}; });
+    try{ await setDoc(statsRef,o,{merge:true}); logAct("fix",0,{n:P.shown.length});
+      box.innerHTML='<div class="empty">'+esc(T("fixDone").replace("{n}",P.shown.length))+'</div>'; }
+    catch(err){ console.error(err); box.innerHTML='<div class="empty">'+esc(T("fixFail"))+'</div>'; }
+  });
 
   /* ---------------- extra bed sheet ---------------- */
   let xbRoom=null, xbN=0; const xbScrim=document.getElementById("xbScrim");
@@ -1730,6 +1836,7 @@
     const spi=document.getElementById("shortPriceIn"); if(document.activeElement!==spi) spi.value=shortPrice();
     BF_SETS.forEach(s=>{ const el=document.getElementById("bfp"+s); if(document.activeElement!==el) el.value=bfPrice(s)||""; });
     const xpi=document.getElementById("xbPriceIn"); if(document.activeElement!==xpi) xpi.value=xbPrice()||"";
+    [["fixHeading","fixHeading"],["fixNote","fixNote"],["fixCheck","fixBtn"]].forEach(([i,k])=>document.getElementById(i).textContent=T(k));
     renderStayList();
     renderExportRange();
     watchIds(); renderIdList();
@@ -2957,8 +3064,8 @@
     // midnight: bookings that are over drop off the board by themselves — nothing is saved, so nothing can be lost
     if(t!==lastDay){ lastDay=t; if(liveLoaded && bkLoaded){ firstSnap=true; rebuild(); } else render(); }
     // check window: count rooms that have now been occupied long enough, refresh countdowns
-    const counted = confirmStays();
-    if(!holdFace && (counted || state.rooms.some(inGrace) || document.getElementById("pending").hidden===false)) render();
+    queueStaySync();
+    if(!holdFace && (state.rooms.some(inGrace) || document.getElementById("pending").hidden===false)) render();
     reminderCheck();
     autoClear();
   },30000);
